@@ -46,6 +46,7 @@ export const UpdateTaskSchema = z.object({
   name: z.string().min(1).optional(),
   isCompleted: z.boolean().optional(),
   position: z.number().optional(),
+  assigneeUserId: z.string().nullable().optional(),
 });
 export type UpdateTaskInput = z.input<typeof UpdateTaskSchema>;
 

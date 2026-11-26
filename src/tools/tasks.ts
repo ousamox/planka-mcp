@@ -2,6 +2,7 @@
  * Task tools for PLANKA MCP server.
  */
 import { createTasks, updateTask, deleteTask } from "../operations/tasks.js";
+import { getCurrentUser } from "../operations/users.js";
 import { PlankaError } from "../errors.js";
 
 /**
@@ -72,7 +73,8 @@ export const createTasksTool = {
  */
 export const updateTaskTool = {
   name: "planka_update_task",
-  description: "Update a task's name or completion status.",
+  description:
+    "Update a task's name or completion status. Use assignToMe to assign/unassign the task to the connected user.",
   inputSchema: {
     type: "object" as const,
     properties: {
@@ -88,6 +90,11 @@ export const updateTaskTool = {
         type: "boolean",
         description: "Mark as complete/incomplete",
       },
+      assignToMe: {
+        type: "boolean",
+        description:
+          "true: assign the task to the connected user. false: clear the task assignee",
+      },
     },
     required: ["taskId"],
   },
@@ -95,15 +102,21 @@ export const updateTaskTool = {
     taskId: string;
     name?: string;
     isCompleted?: boolean;
+    assignToMe?: boolean;
   }) => {
     try {
-      const { taskId, ...updates } = params;
+      const { taskId, assignToMe, ...updates } = params;
 
       // Only include defined fields
       const filteredUpdates: Record<string, unknown> = {};
       if (updates.name !== undefined) filteredUpdates.name = updates.name;
       if (updates.isCompleted !== undefined)
         filteredUpdates.isCompleted = updates.isCompleted;
+      if (assignToMe !== undefined) {
+        filteredUpdates.assigneeUserId = assignToMe
+          ? (await getCurrentUser()).id
+          : null;
+      }
 
       const task = await updateTask(taskId, filteredUpdates);
 
@@ -118,6 +131,7 @@ export const updateTaskTool = {
                   id: task.id,
                   name: task.name,
                   isCompleted: task.isCompleted,
+                  assigneeUserId: task.assigneeUserId ?? null,
                 },
               },
               null,

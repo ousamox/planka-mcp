@@ -7,7 +7,10 @@ import {
   updateCard,
   moveCard,
   deleteCard,
+  addCardMember,
+  removeCardMember,
 } from "../operations/cards.js";
+import { getCurrentUser } from "../operations/users.js";
 import { createTasks } from "../operations/tasks.js";
 import { addLabelToCard } from "../operations/labels.js";
 import { PlankaError } from "../errors.js";
@@ -19,7 +22,7 @@ import { PlankaError } from "../errors.js";
 export const createCardTool = {
   name: "planka_create_card",
   description:
-    "Create a new card on a board. Optionally add tasks (checklist items) at the same time.",
+    "Create a new card on a board. Optionally add tasks (checklist items) at the same time, and assign the card to the connected user (assignToMe).",
   inputSchema: {
     type: "object" as const,
     properties: {
@@ -49,6 +52,11 @@ export const createCardTool = {
         items: { type: "string" },
         description: "Optional: Label IDs to attach",
       },
+      assignToMe: {
+        type: "boolean",
+        description:
+          "Optional: Add the connected user (the PLANKA account this MCP is logged in as) as a member of the card",
+      },
     },
     required: ["listId", "name"],
   },
@@ -59,6 +67,7 @@ export const createCardTool = {
     tasks?: string[];
     dueDate?: string;
     labelIds?: string[];
+    assignToMe?: boolean;
   }) => {
     try {
       // Create the card
@@ -92,6 +101,21 @@ export const createCardTool = {
         }
       }
 
+      // Assign to the connected user if requested
+      let assignedTo: { id: string; name: string } | undefined;
+      let assignError: string | undefined;
+      if (params.assignToMe) {
+        try {
+          const me = await getCurrentUser();
+          await addCardMember(card.id, me.id);
+          assignedTo = { id: me.id, name: me.name };
+        } catch (error) {
+          // Card is already created: report the failure instead of throwing
+          assignError =
+            error instanceof Error ? error.message : "Unknown error";
+        }
+      }
+
       return {
         content: [
           {
@@ -107,6 +131,8 @@ export const createCardTool = {
                 tasksCreated: params.tasks?.length || 0,
                 labelsAttached,
                 ...(labelErrors.length > 0 && { labelErrors }),
+                ...(assignedTo && { assignedTo }),
+                ...(assignError && { assignError }),
               },
               null,
               2
@@ -163,12 +189,21 @@ export const getCardTool = {
           id: t.id,
           name: t.name,
           isCompleted: t.isCompleted,
+          assigneeUserId: t.assigneeUserId ?? null,
         })),
         comments: details.comments.map((c) => ({
           id: c.id,
           text: c.text,
           createdAt: c.createdAt,
         })),
+        members: details.cardMemberships.map((cm) => {
+          const user = details.users.find((u) => u.id === cm.userId);
+          return {
+            id: cm.userId,
+            name: user?.name,
+            username: user?.username,
+          };
+        }),
         labels: details.cardLabels.map((cl) => {
           const label = details.labels.find((l) => l.id === cl.labelId);
           return {
@@ -210,7 +245,7 @@ export const getCardTool = {
 export const updateCardTool = {
   name: "planka_update_card",
   description:
-    "Update a card's properties (name, description, due date, completion status).",
+    "Update a card's properties (name, description, due date, completion status). Use assignToMe to add/remove the connected user as a card member.",
   inputSchema: {
     type: "object" as const,
     properties: {
@@ -234,6 +269,11 @@ export const updateCardTool = {
         type: "boolean",
         description: "Mark card as complete/incomplete",
       },
+      assignToMe: {
+        type: "boolean",
+        description:
+          "true: add the connected user as a card member. false: remove the connected user from the card members",
+      },
     },
     required: ["cardId"],
   },
@@ -243,9 +283,10 @@ export const updateCardTool = {
     description?: string | null;
     dueDate?: string | null;
     isCompleted?: boolean;
+    assignToMe?: boolean;
   }) => {
     try {
-      const { cardId, ...updates } = params;
+      const { cardId, assignToMe, ...updates } = params;
 
       // Only include defined fields
       const filteredUpdates: Record<string, unknown> = {};
@@ -257,7 +298,29 @@ export const updateCardTool = {
       if (updates.isCompleted !== undefined)
         filteredUpdates.isCompleted = updates.isCompleted;
 
-      const card = await updateCard(cardId, filteredUpdates);
+      // Skip the PATCH when only the assignment changes
+      const card =
+        Object.keys(filteredUpdates).length > 0
+          ? await updateCard(cardId, filteredUpdates)
+          : (await getCard(cardId)).card;
+
+      let assignment:
+        | { userId: string; name: string; action: string }
+        | undefined;
+      if (assignToMe !== undefined) {
+        const me = await getCurrentUser();
+        let action: string;
+        if (assignToMe) {
+          action = (await addCardMember(cardId, me.id))
+            ? "assigned"
+            : "already_assigned";
+        } else {
+          action = (await removeCardMember(cardId, me.id))
+            ? "unassigned"
+            : "not_assigned";
+        }
+        assignment = { userId: me.id, name: me.name, action };
+      }
 
       return {
         content: [
@@ -273,6 +336,7 @@ export const updateCardTool = {
                   dueDate: card.dueDate,
                   isCompleted: card.isCompleted,
                 },
+                ...(assignment && { assignment }),
               },
               null,
               2

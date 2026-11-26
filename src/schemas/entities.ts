@@ -150,6 +150,16 @@ export const CardLabelSchema = z.object({
 });
 export type CardLabel = z.infer<typeof CardLabelSchema>;
 
+// Card-Membership relationship (card members / assignees)
+export const CardMembershipSchema = z.object({
+  id: z.string(),
+  cardId: z.string(),
+  userId: z.string(),
+  createdAt: z.string(),
+  updatedAt: z.string().nullable().optional(),
+});
+export type CardMembership = z.infer<typeof CardMembershipSchema>;
+
 // Comment schema
 export const CommentSchema = z.object({
   id: z.string(),

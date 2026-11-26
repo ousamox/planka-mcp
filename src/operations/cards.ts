@@ -2,7 +2,17 @@
  * Card operations for PLANKA API.
  */
 import { plankaClient } from "../client.js";
-import { Card, TaskList, Task, Comment, Label, CardLabel, Attachment } from "../schemas/entities.js";
+import {
+  Card,
+  TaskList,
+  Task,
+  Comment,
+  Label,
+  CardLabel,
+  CardMembership,
+  Attachment,
+  User,
+} from "../schemas/entities.js";
 import {
   CreateCardSchema,
   UpdateCardSchema,
@@ -11,7 +21,12 @@ import {
   UpdateCardInput,
   MoveCardInput,
 } from "../schemas/requests.js";
-import { CardResponse, CardIncludedSchema } from "../schemas/responses.js";
+import {
+  CardResponse,
+  CardIncludedSchema,
+  CardMembershipResponse,
+} from "../schemas/responses.js";
+import { PlankaError } from "../errors.js";
 
 /**
  * Card details with all related entities.
@@ -23,6 +38,8 @@ export interface CardDetails {
   comments: Comment[];
   labels: Label[];
   cardLabels: CardLabel[];
+  cardMemberships: CardMembership[];
+  users: User[];
   attachments: Attachment[];
 }
 
@@ -66,6 +83,8 @@ export async function getCard(cardId: string): Promise<CardDetails> {
     ),
     labels: included.labels || [],
     cardLabels: included.cardLabels || [],
+    cardMemberships: included.cardMemberships || [],
+    users: included.users || [],
     attachments: included.attachments || [],
   };
 }
@@ -117,4 +136,54 @@ export async function moveCard(input: MoveCardInput): Promise<Card> {
  */
 export async function deleteCard(cardId: string): Promise<void> {
   await plankaClient.delete(`/api/cards/${cardId}`);
+}
+
+/**
+ * Add a user as a member (assignee) of a card.
+ * Idempotent: if the user is already a member, resolves without error.
+ * @returns true if the membership was created, false if it already existed.
+ */
+export async function addCardMember(
+  cardId: string,
+  userId: string
+): Promise<boolean> {
+  try {
+    const response = await plankaClient.post<unknown>(
+      `/api/cards/${cardId}/card-memberships`,
+      { userId }
+    );
+    CardMembershipResponse.parse(response);
+    return true;
+  } catch (error) {
+    // 409 Conflict: "User already card member"
+    if (error instanceof PlankaError && error.status === 409) {
+      return false;
+    }
+    throw error;
+  }
+}
+
+/**
+ * Remove a user from the members (assignees) of a card.
+ * Idempotent: if the user is not a member, resolves without error.
+ * @returns true if the membership was removed, false if there was none.
+ */
+export async function removeCardMember(
+  cardId: string,
+  userId: string
+): Promise<boolean> {
+  try {
+    await plankaClient.delete(
+      `/api/cards/${cardId}/card-memberships/userId:${userId}`
+    );
+    return true;
+  } catch (error) {
+    // 404 is returned both for "Card not found" and "User not card member".
+    // Re-check the card so a missing card still surfaces as an error.
+    if (error instanceof PlankaError && error.status === 404) {
+      await getCard(cardId);
+      return false;
+    }
+    throw error;
+  }
 }
